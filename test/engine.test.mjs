@@ -100,7 +100,7 @@ if (mode === "ok") {
   step("step_finish");
   step("step_start");
   text("final answer");
-  step("step_finish");
+  emit({ type: "step_finish", sessionID: session, part: { type: "step-finish", tokens: { input: 30, output: 7, reasoning: 2, cache: { read: 900, write: 0 } } } });
 } else if (mode === "no-text") {
   step("step_start");
   step("step_finish");
@@ -517,13 +517,14 @@ for (const runtime of runtimes) {
           { type: "tool", kind: "other", name: "shell", output: "a", status: "done" },
           { type: "text", text: "final answer" },
         ],
+        usage: [{ model: "", input_tokens: 30, output_tokens: 9, cache_creation_tokens: 0, cache_read_tokens: 900 }],
       },
     });
   });
 
   t("transcript returns no steps for a missing log", async () => {
     const res = response(await runPlugin(runtime, baseRequest("transcript", { log_path: join(freshDir("logs"), "missing.log") })));
-    assert.deepEqual(res, { result: { steps: [] } });
+    assert.deepEqual(res, { result: { steps: [], usage: [] } });
   });
 
   t("usage exports each session and sums tokens per model, omitting unknown sessions", async () => {

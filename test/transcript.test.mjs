@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { engine, transcriptSteps } from "../dist/opencode.js";
+import { engine, readTranscript } from "../dist/opencode.js";
+
+const stepsOf = (path) => readTranscript(path).steps;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, "fixtures", "transcript", "opencode.jsonl");
@@ -71,45 +73,45 @@ const EXPECTED = [
 ];
 
 test("transcriptSteps maps every kind of event in the fixture", () => {
-  assert.deepEqual(transcriptSteps(fixture), EXPECTED);
+  assert.deepEqual(stepsOf(fixture), EXPECTED);
 });
 
 test("the engine answers a transcript request from the log path", async () => {
-  const steps = await engine.transcript({ params: { log_path: fixture } });
+  const { steps } = await engine.transcript({ params: { log_path: fixture } });
   assert.deepEqual(steps, EXPECTED);
 });
 
 test("transcriptSteps returns nothing for a missing log", () => {
-  assert.deepEqual(transcriptSteps(join(scratch, "missing.log")), []);
+  assert.deepEqual(stepsOf(join(scratch, "missing.log")), []);
 });
 
 test("an error event without details gets a generic message", () => {
-  assert.deepEqual(transcriptSteps(writeLog([{ type: "error" }])), [{ type: "error", text: "opencode reported an error" }]);
+  assert.deepEqual(stepsOf(writeLog([{ type: "error" }])), [{ type: "error", text: "opencode reported an error" }]);
 });
 
 test("a tool part without a name is skipped", () => {
   const path = writeLog([{ type: "tool_use", part: { type: "tool", state: { status: "completed", output: "x" } } }]);
-  assert.deepEqual(transcriptSteps(path), []);
+  assert.deepEqual(stepsOf(path), []);
 });
 
 test("an unknown tool takes the first string of its input as the summary", () => {
   const path = writeLog([tool("lookup", { status: "completed", input: { limit: 3, query: "bees", extra: "more" }, output: "ok" })]);
-  assert.deepEqual(transcriptSteps(path), [{ type: "tool", kind: "other", name: "lookup", summary: "bees", output: "ok", status: "done" }]);
+  assert.deepEqual(stepsOf(path), [{ type: "tool", kind: "other", name: "lookup", summary: "bees", output: "ok", status: "done" }]);
 });
 
 test("tool names matching object prototype members are classified as other", () => {
   const names = ["constructor", "toString", "hasOwnProperty", "__proto__"];
   const path = writeLog(names.map((name) => tool(name, { status: "completed", input: { value: "x" }, output: "ok" })));
   assert.deepEqual(
-    transcriptSteps(path),
+    stepsOf(path),
     names.map((name) => ({ type: "tool", kind: "other", name, summary: "x", output: "ok", status: "done" })),
   );
-  assert.deepEqual(JSON.parse(JSON.stringify(transcriptSteps(path))), transcriptSteps(path));
+  assert.deepEqual(JSON.parse(JSON.stringify(stepsOf(path))), stepsOf(path));
 });
 
 test("send_message of any server prefix is a message with its content as the summary", () => {
   const path = writeLog([tool("bee_send_message", { status: "completed", input: { content: "hi there" }, output: "sent" })]);
-  assert.deepEqual(transcriptSteps(path), [{ type: "tool", kind: "message", name: "bee_send_message", summary: "hi there", output: "sent", status: "done" }]);
+  assert.deepEqual(stepsOf(path), [{ type: "tool", kind: "message", name: "bee_send_message", summary: "hi there", output: "sent", status: "done" }]);
 });
 
 test("tools without call ids stay separate", () => {
@@ -118,7 +120,7 @@ test("tools without call ids stay separate", () => {
     tool("bash", { status: "completed", input: { command: "two" }, output: "2" }),
   ]);
   assert.deepEqual(
-    transcriptSteps(path).map((step) => [step.summary, step.status, step.output]),
+    stepsOf(path).map((step) => [step.summary, step.status, step.output]),
     [
       ["one", "done", "1"],
       ["two", "done", "2"],
@@ -128,12 +130,12 @@ test("tools without call ids stay separate", () => {
 
 test("an error status without a message ends in error with no output", () => {
   const path = writeLog([tool("bash", { status: "error", input: { command: "false" } })]);
-  assert.deepEqual(transcriptSteps(path), [{ type: "tool", kind: "command", name: "bash", summary: "false", status: "error" }]);
+  assert.deepEqual(stepsOf(path), [{ type: "tool", kind: "command", name: "bash", summary: "false", status: "error" }]);
 });
 
 function diffOf(name, input) {
   const path = writeLog([tool(name, { status: "completed", input, output: "ok" })]);
-  return transcriptSteps(path)[0].diff;
+  return stepsOf(path)[0].diff;
 }
 
 test("an edit diff lists removed lines before added lines", () => {
@@ -225,4 +227,21 @@ test("a long diff is clipped on line boundaries", () => {
   assert.equal(diff.split("\n").filter((line) => line === "…").length, 1);
   assert.ok(diff.split("\n").every((line) => line === "…" || /^\+line \d+$/.test(line)));
   assert.ok(diff.endsWith("\n+line 999"));
+});
+
+test("readTranscript adds up the tokens of every finished step", () => {
+  const finish = (tokens) => ({ type: "step_finish", sessionID: "ses_demo", part: { type: "step-finish", reason: "tool-calls", cost: 0.01, tokens } });
+  const path = writeLog([
+    { type: "step_start", sessionID: "ses_demo", part: { type: "step-start" } },
+    finish({ input: 1200, output: 80, reasoning: 20, cache: { read: 5000, write: 300 } }),
+    finish({ input: 40, output: 10, reasoning: 0, cache: { read: 6200, write: 0 } }),
+    { type: "step_finish", sessionID: "ses_demo", part: { type: "step-finish" } },
+  ]);
+  assert.deepEqual(readTranscript(path).usage, [
+    { model: "", input_tokens: 1240, output_tokens: 110, cache_creation_tokens: 300, cache_read_tokens: 11200 },
+  ]);
+});
+
+test("readTranscript reports no usage before a step finishes", () => {
+  assert.deepEqual(readTranscript(join(scratch, "missing.log")), { steps: [], usage: [] });
 });

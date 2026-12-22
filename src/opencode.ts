@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 import { TranscriptBuilder, cliVersion, execCli, findCli, log, readJsonLines, spawnCli, stripMcpPrefix } from "@theopenbee/engine-sdk";
-import type { Engine, EngineRequest, ModelInfo, RunParams, RunResult, TokenUsage, ToolKind, TranscriptStep } from "@theopenbee/engine-sdk";
+import type { Engine, EngineRequest, ModelInfo, RunParams, RunResult, TokenUsage, ToolKind, TranscriptResult } from "@theopenbee/engine-sdk";
 
 const MIN_MAJOR_VERSION = 2;
 const SESSION_PREFIX = "ses_";
@@ -289,16 +289,21 @@ function addTool(builder: TranscriptBuilder, part: JsonObject, index: number): v
   );
 }
 
-export function transcriptSteps(logPath: string): TranscriptStep[] {
+export function readTranscript(logPath: string): TranscriptResult {
   const builder = new TranscriptBuilder();
+  const byModel = new Map<string, TokenUsage>();
   readJsonLines(logPath).forEach((event, index) => {
     const part = isObject(event.part) ? event.part : {};
     if (event.type === "text") builder.text(stringOrEmpty(part.text));
     else if (event.type === "reasoning") builder.thinking(stringOrEmpty(part.text));
     else if (event.type === "tool_use") addTool(builder, part, index);
     else if (event.type === "error") builder.error(eventErrorText(event.error));
+    else if (event.type === "step_finish") {
+      const tokens = readTokens(part.tokens);
+      if (tokens) addUsage(byModel, "", tokens);
+    }
   });
-  return builder.steps();
+  return { steps: builder.steps(), usage: [...byModel.values()] };
 }
 
 export function failureText(code: number | null, signal: NodeJS.Signals | null, stderrTail: string): string {
@@ -553,6 +558,6 @@ export const engine: Engine = {
   },
 
   async transcript(req) {
-    return transcriptSteps(req.params.log_path);
+    return readTranscript(req.params.log_path);
   },
 };
