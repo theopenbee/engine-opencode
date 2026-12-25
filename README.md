@@ -52,6 +52,10 @@ Set the worker's **Model** field, in OpenCode's `provider/model` form (for examp
 
 `-m provider/model` in the worker's engine arguments still works; if the engine args already set a model with `-m` or `--model`, they win and the Model field is ignored. Without either, OpenCode uses the `model` from its own config.
 
+## Choosing a thinking level
+
+OpenCode sets the thinking level through the model's variant, so the worker's **Thinking** field is added to the Model field: `--model <model>#<level>`. Variants depend on the provider and model, and `opencode models` does not list them, so the plugin suggests no levels; type one your model offers, such as `high`. The Thinking field needs the Model field: without a model it is ignored with a warning. A model that already names a variant (`provider/model#variant`) keeps it, and a model set in the engine args wins over both fields.
+
 ## Sessions
 
 Each openbee conversation maps to the OpenCode session `ses_<openbee session id>`. OpenCode creates it on the first message and continues it afterwards, so the plugin keeps no files of its own. Sessions live in OpenCode's database (`~/.local/share/opencode/`) and show up in OpenCode's session list.
@@ -61,7 +65,7 @@ Token usage is read with `opencode session export` and summed per `provider/mode
 ## How it runs OpenCode
 
 ```
-opencode run --standalone --auto --format json [--session ses_<id>] [--model <model>] [extra args]
+opencode run --standalone --auto --format json [--session ses_<id>] [--model <model>[#<level>]] [extra args]
 ```
 
 - The prompt is written to OpenCode's standard input.

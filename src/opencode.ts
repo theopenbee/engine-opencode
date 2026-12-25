@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 import { TranscriptBuilder, cliVersion, execCli, findCli, log, readJsonLines, spawnCli, stripMcpPrefix } from "@theopenbee/engine-sdk";
-import type { Engine, EngineRequest, ModelInfo, RunParams, RunResult, TokenUsage, ToolKind, TranscriptResult } from "@theopenbee/engine-sdk";
+import type { Engine, EngineRequest, ModelInfo, ModelsResult, RunParams, RunResult, TokenUsage, ToolKind, TranscriptResult } from "@theopenbee/engine-sdk";
 
 const MIN_MAJOR_VERSION = 2;
 const SESSION_PREFIX = "ses_";
@@ -94,13 +94,24 @@ export function opencodeSessionId(sessionId: string): string {
   return SESSION_PREFIX + sessionId;
 }
 
-export function modelArgs(model: string | undefined, extraArgs: string[]): string[] {
-  if (typeof model !== "string" || model === "") return [];
+export function modelArgs(model: string | undefined, extraArgs: string[], effort?: string): string[] {
+  const hasModel = typeof model === "string" && model !== "";
+  const hasEffort = typeof effort === "string" && effort !== "";
   if (extraArgs.some((arg) => arg === "--model" || arg === "-m" || arg.startsWith("--model="))) {
-    log.warn(`engine args already set a model, ignoring model ${JSON.stringify(model)}`);
+    if (hasModel) log.warn(`engine args already set a model, ignoring model ${JSON.stringify(model)}`);
+    if (hasEffort) log.warn(`engine args already set a model, ignoring effort ${JSON.stringify(effort)}`);
     return [];
   }
-  return ["--model", model];
+  if (!hasModel) {
+    if (hasEffort) log.warn(`effort ${JSON.stringify(effort)} needs a model, ignoring it`);
+    return [];
+  }
+  if (!hasEffort) return ["--model", model];
+  if (model.includes("#")) {
+    log.warn(`model ${JSON.stringify(model)} already sets a variant, ignoring effort ${JSON.stringify(effort)}`);
+    return ["--model", model];
+  }
+  return ["--model", `${model}#${effort}`];
 }
 
 export function buildArgs(sessionId: string, extraArgs: string[]): string[] {
@@ -522,7 +533,7 @@ export const engine: Engine = {
     const params = req.params;
     const command = findOpencode(req.config);
     const extraArgs = params.extra_args ?? [];
-    const args = buildArgs(params.session_id ?? "", [...modelArgs(params.model, extraArgs), ...extraArgs]);
+    const args = buildArgs(params.session_id ?? "", [...modelArgs(params.model, extraArgs, params.effort), ...extraArgs]);
     const env: NodeJS.ProcessEnv = { ...BASE_ENV };
     const content = configContent(params.mcp, process.env.OPENCODE_CONFIG_CONTENT);
     if (content !== undefined) env.OPENCODE_CONFIG_CONTENT = content;
@@ -553,8 +564,8 @@ export const engine: Engine = {
     return collectUsage(findOpencode(req.config), req.params.session_ids ?? []);
   },
 
-  async models(req) {
-    return parseModels(await listModels(findOpencode(req.config)));
+  async models(req): Promise<ModelsResult> {
+    return { models: parseModels(await listModels(findOpencode(req.config))), efforts: [] };
   },
 
   async transcript(req) {

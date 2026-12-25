@@ -321,6 +321,55 @@ for (const runtime of runtimes) {
     }
   });
 
+  t("run sends the effort as the model variant, for new and resumed sessions", async () => {
+    for (const resume of [false, true]) {
+      const record = join(freshDir("rec"), "calls.jsonl");
+      const req = baseRequest("run", runParams({ resume, model: "deepseek/deepseek-flash", effort: "high", extra_args: ["--agent", "build"] }));
+      const raw = await runPlugin(runtime, req, { FAKE_OPENCODE_RECORD: record });
+      response(raw);
+      assert.deepEqual(recordedCall(record).argv, [
+        ...FIXED,
+        "--session",
+        `ses_${SESSION}`,
+        "--model",
+        "deepseek/deepseek-flash#high",
+        "--agent",
+        "build",
+      ]);
+      assert.doesNotMatch(raw.stderr, /\[warn\]/);
+    }
+  });
+
+  t("run keeps a variant the model already has and warns", async () => {
+    const record = join(freshDir("rec"), "calls.jsonl");
+    const req = baseRequest("run", runParams({ model: "deepseek/deepseek-flash#low", effort: "high" }));
+    const raw = await runPlugin(runtime, req, { FAKE_OPENCODE_RECORD: record });
+    response(raw);
+    assert.deepEqual(recordedCall(record).argv, [...FIXED, "--session", `ses_${SESSION}`, "--model", "deepseek/deepseek-flash#low"]);
+    assert.match(raw.stderr, /\[warn\] model "deepseek\/deepseek-flash#low" already sets a variant, ignoring effort "high"/);
+  });
+
+  t("run lets extra args that set a model also win over the effort and warns", async () => {
+    for (const model of ["deepseek/deepseek-flash", undefined]) {
+      const record = join(freshDir("rec"), "calls.jsonl");
+      const req = baseRequest("run", runParams({ model, effort: "high", extra_args: ["-m", "opencode/big-pickle"] }));
+      const raw = await runPlugin(runtime, req, { FAKE_OPENCODE_RECORD: record });
+      response(raw);
+      assert.deepEqual(recordedCall(record).argv, [...FIXED, "--session", `ses_${SESSION}`, "-m", "opencode/big-pickle"]);
+      assert.match(raw.stderr, /\[warn\] engine args already set a model, ignoring effort "high"/);
+      assert.equal(raw.stderr.match(/ignoring effort/g).length, 1);
+    }
+  });
+
+  t("run ignores an effort without a model and warns", async () => {
+    const record = join(freshDir("rec"), "calls.jsonl");
+    const req = baseRequest("run", runParams({ effort: "high" }));
+    const raw = await runPlugin(runtime, req, { FAKE_OPENCODE_RECORD: record });
+    response(raw);
+    assert.deepEqual(recordedCall(record).argv, [...FIXED, "--session", `ses_${SESSION}`]);
+    assert.match(raw.stderr, /\[warn\] effort "high" needs a model, ignoring it/);
+  });
+
   t("run passes no model flag when the model is empty or absent", async () => {
     for (const overrides of [{ model: "" }, {}]) {
       const record = join(freshDir("rec"), "calls.jsonl");
@@ -483,7 +532,7 @@ for (const runtime of runtimes) {
   t("models lists one provider/model per line from a standalone opencode", async () => {
     const record = join(freshDir("rec"), "calls.jsonl");
     const res = response(await runPlugin(runtime, baseRequest("models", {}), { FAKE_OPENCODE_RECORD: record }));
-    assert.deepEqual(res, { result: { models: [{ id: "deepseek/deepseek-flash" }, { id: "opencode/big-pickle" }] } });
+    assert.deepEqual(res, { result: { models: [{ id: "deepseek/deepseek-flash" }, { id: "opencode/big-pickle" }], efforts: [] } });
     const call = recordedCall(record);
     assert.deepEqual(call.argv, ["models", "--standalone"]);
     assert.equal(call.env.OPENCODE_DISABLE_AUTOUPDATE, "1");
@@ -491,7 +540,7 @@ for (const runtime of runtimes) {
 
   t("models returns an empty list when opencode prints none", async () => {
     const res = response(await runPlugin(runtime, baseRequest("models", {}), { FAKE_OPENCODE_MODELS_MODE: "none" }));
-    assert.deepEqual(res, { result: { models: [] } });
+    assert.deepEqual(res, { result: { models: [], efforts: [] } });
   });
 
   t("models reports the last stderr line when opencode fails", async () => {

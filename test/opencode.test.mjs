@@ -79,6 +79,30 @@ test("modelArgs leaves the model to extra args that already set one", () => {
   assert.deepEqual(modelArgs("deepseek/deepseek-flash", ["-m", "opencode/big-pickle"]), []);
 });
 
+test("modelArgs adds the effort to the model as its variant", () => {
+  assert.deepEqual(modelArgs("deepseek/deepseek-flash", [], "high"), ["--model", "deepseek/deepseek-flash#high"]);
+  assert.deepEqual(modelArgs("deepseek/deepseek-flash", ["--agent", "build"], "max"), ["--model", "deepseek/deepseek-flash#max"]);
+});
+
+test("modelArgs passes the model alone without an effort", () => {
+  assert.deepEqual(modelArgs("deepseek/deepseek-flash", [], undefined), ["--model", "deepseek/deepseek-flash"]);
+  assert.deepEqual(modelArgs("deepseek/deepseek-flash", [], ""), ["--model", "deepseek/deepseek-flash"]);
+});
+
+test("modelArgs keeps a variant the model already has", () => {
+  assert.deepEqual(modelArgs("deepseek/deepseek-flash#low", [], "high"), ["--model", "deepseek/deepseek-flash#low"]);
+});
+
+test("modelArgs ignores an effort without a model", () => {
+  assert.deepEqual(modelArgs(undefined, [], "high"), []);
+  assert.deepEqual(modelArgs("", [], "high"), []);
+});
+
+test("modelArgs leaves model and effort to extra args that already set a model", () => {
+  assert.deepEqual(modelArgs("deepseek/deepseek-flash", ["-m", "opencode/big-pickle"], "high"), []);
+  assert.deepEqual(modelArgs(undefined, ["--model", "opencode/big-pickle"], "high"), []);
+});
+
 test("parseModels reads one model per line and skips blank lines", () => {
   assert.deepEqual(parseModels("deepseek/deepseek-flash\r\n\n  opencode/big-pickle  \n\n"), [
     { id: "deepseek/deepseek-flash" },
